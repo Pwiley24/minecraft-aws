@@ -1,0 +1,77 @@
+---
+- name: Configure Minecraft server
+  hosts: minecraft
+  become: yes
+
+  tasks:
+    - name: Update all packages
+      yum:
+        name: "*"
+        state: latest
+
+    - name: Install Docker
+      yum:
+        name: docker
+        state: present
+
+    - name: Install pip3
+      yum:
+        name: python3-pip
+        state: present
+
+    - name: Make rllib3 and requests compatible with EC2 instance
+      pip:
+        name:
+          - "urllib3<2.0"
+          - "requests<2.29"
+          - docker
+        executable: pip3
+
+    - name: Start and enable Docker
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+
+    - name: Pull Minecraft Docker image
+      command: docker pull itzg/minecraft-server
+      changed_when: true
+
+    - name: Create Minecraft data directory
+      file:
+        path: /opt/minecraft/data
+        state: directory
+        mode: '0755'
+
+    - name: Create systemd service for Minecraft
+      copy:
+        dest: /etc/systemd/system/minecraft.service
+        content: |
+          [Unit]
+          Description=Minecraft Server
+          After=docker.service
+          Requires=docker.service
+
+          [Service]
+          TimeoutStartSec=300
+          Restart=on-failure
+          ExecStartPre=-/usr/bin/docker rm -f minecraft
+          ExecStart=/usr/bin/docker run --rm --name minecraft \
+            -e EULA=TRUE \
+            -p 25565:25565 \
+            -v /opt/minecraft/data:/data \
+            itzg/minecraft-server
+          ExecStop=/usr/bin/docker stop minecraft
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Reload systemd daemon
+      systemd:
+        daemon_reload: yes
+
+    - name: Enable and start Minecraft service
+      systemd:
+        name: minecraft
+        state: started
+        enabled: yes
